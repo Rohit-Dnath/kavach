@@ -176,5 +176,13 @@ claude mcp add kavach -- kavach mcp
 
 There is no tool to approve a contract: a person does that.
 
+When a newer kavach release exists, the server says so once per session: in
+the `initialize` instructions, as a `warning` log notification, and as a
+second text block on the first tool result (`structuredContent` is never
+changed). Mention it to the person with the upgrade command it gives; do not
+run the upgrade yourself. The check asks GitHub at most once a day, never
+blocks a request, and is off for dev builds, when `CI` is set, and with
+`KAVACH_NO_UPDATE_CHECK=1` or `DO_NOT_TRACK=1`.
+
 A verdict that is not a pass is a normal tool result; `isError` is set only
 when a tool could not run (missing file, a host command that does not start as a host).

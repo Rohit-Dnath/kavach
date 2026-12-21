@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -154,6 +155,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "--version", "-version", "-v":
 		u.printBanner(stdout)
 		fmt.Fprintf(stdout, "kavach %s (journal format %d.%d)\n", version, journal.Major, journal.Minor)
+		// Check only for a person at a terminal; scripts get the cached answer.
+		if isTerminal(stdout) {
+			refreshUpdateCache(context.Background())
+		}
+		if info := updateNotice(); info != nil {
+			fmt.Fprintf(stderr, "update available: %s -> %s\n  %s\n", displayVersion(info.Current), info.Latest, info.Upgrade)
+		}
 		return exitPass
 	case "help", "-h", "--help":
 		u.printBanner(stdout)

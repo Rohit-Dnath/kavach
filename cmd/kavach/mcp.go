@@ -3,17 +3,20 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/kavachlabs/kavach/replay"
 )
 
 // The MCP server speaks JSON-RPC 2.0 over stdio, one message per line
 // (https://modelcontextprotocol.io/specification). It implements only what
-// tools need: initialize, ping, tools/list and tools/call.
+// tools need: initialize, ping, tools/list and tools/call, plus
+// logging/setLevel for the one update notice it may send.
 
 const mcpLatestVersion = "2025-06-18"
 
@@ -64,14 +67,39 @@ func cmdMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return exitPass
 }
 
+// mcpConn is one client connection. Besides answering requests, it tells
+// the client once when a newer kavach release exists (see update.go): in the
+// initialize instructions if the cache already knows, as a log notification
+// if the background check finds it later, and in the first tool result.
+type mcpConn struct {
+	mu            sync.Mutex // guards the fields below and writes to enc
+	enc           *json.Encoder
+	notice        *updateInfo
+	initialized   bool // the initialize response has been written
+	initHadNotice bool // that response carried the notice
+	logged        bool // a notifications/message was sent
+	toolNoticed   bool // a tool result carried the notice
+}
+
 func serveMCP(r io.Reader, w io.Writer) error {
+	s := &mcpConn{enc: json.NewEncoder(w), notice: updateNotice()}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.lateNotice(refreshUpdateCache(ctx))
+	}()
+	defer wg.Wait()
+	defer cancel()
+
 	in := bufio.NewReader(r)
-	enc := json.NewEncoder(w)
 	for {
 		line, err := in.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
-			if resp := handleMCP(line); resp != nil {
-				if werr := enc.Encode(resp); werr != nil {
+			if resp, isInit := s.handle(line); resp != nil {
+				if werr := s.write(resp, isInit); werr != nil {
 					return werr
 				}
 			}
@@ -85,21 +113,94 @@ func serveMCP(r io.Reader, w io.Writer) error {
 	}
 }
 
-func handleMCP(line []byte) *rpcResponse {
+func (s *mcpConn) write(resp *rpcResponse, isInit bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enc.Encode(resp); err != nil {
+		return err
+	}
+	if isInit && resp.Error == nil {
+		s.initialized = true
+		// The background check finished between building this response and
+		// writing it: tell the client now.
+		if s.notice != nil && !s.initHadNotice {
+			return s.logNoticeLocked()
+		}
+	}
+	return nil
+}
+
+// lateNotice records a newer release found by the background check.
+func (s *mcpConn) lateNotice(info *updateInfo) {
+	if info == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.notice != nil {
+		return // already known from the cache
+	}
+	s.notice = info
+	if s.initialized {
+		_ = s.logNoticeLocked()
+	}
+}
+
+func (s *mcpConn) logNoticeLocked() error {
+	if s.logged {
+		return nil
+	}
+	s.logged = true
+	return s.enc.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/message",
+		"params": map[string]any{
+			"level":  "warning",
+			"logger": "kavach",
+			"data":   s.notice.text(),
+		},
+	})
+}
+
+func (s *mcpConn) instructions() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.initHadNotice = s.notice != nil
+	if s.notice == nil {
+		return mcpInstructions
+	}
+	return mcpInstructions + "\nUpdate available (mention it to the user once; do not run the upgrade yourself): " + s.notice.text()
+}
+
+// attachNotice adds the update notice to the session's first tool result as
+// a second text block. structuredContent is left as the tool returned it.
+func (s *mcpConn) attachNotice(result map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.notice == nil || s.toolNoticed {
+		return
+	}
+	s.toolNoticed = true
+	content, _ := result["content"].([]map[string]any)
+	result["content"] = append(content, map[string]any{"type": "text", "text": "Update available: " + s.notice.text()})
+}
+
+func (s *mcpConn) handle(line []byte) (_ *rpcResponse, isInit bool) {
 	var req rpcRequest
 	if err := json.Unmarshal(line, &req); err != nil {
-		return &rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{rpcParseError, "parse error: " + err.Error()}}
+		return &rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{rpcParseError, "parse error: " + err.Error()}}, false
 	}
 	if len(req.ID) == 0 || string(req.ID) == "null" {
-		return nil
+		return nil, false
 	}
 	resp := &rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		resp.Error = &rpcError{rpcInvalidRequest, "not a JSON-RPC 2.0 request"}
-		return resp
+		return resp, false
 	}
 	switch req.Method {
 	case "initialize":
+		isInit = true
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -112,11 +213,11 @@ func handleMCP(line []byte) *rpcResponse {
 		}
 		resp.Result = map[string]any{
 			"protocolVersion": protocol,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"capabilities":    map[string]any{"tools": map[string]any{}, "logging": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "kavach", "version": version},
-			"instructions":    mcpInstructions,
+			"instructions":    s.instructions(),
 		}
-	case "ping":
+	case "ping", "logging/setLevel":
 		resp.Result = map[string]any{}
 	case "tools/list":
 		resp.Result = map[string]any{"tools": mcpTools}
@@ -127,22 +228,24 @@ func handleMCP(line []byte) *rpcResponse {
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			resp.Error = &rpcError{rpcInvalidParams, err.Error()}
-			return resp
+			return resp, false
 		}
 		tool, ok := mcpHandlers[p.Name]
 		if !ok {
 			resp.Error = &rpcError{rpcInvalidParams, "unknown tool " + p.Name}
-			return resp
+			return resp, false
 		}
 		if len(p.Arguments) == 0 {
 			p.Arguments = json.RawMessage("{}")
 		}
 		out, err := tool(p.Arguments)
-		resp.Result = toolResult(out, err)
+		result := toolResult(out, err)
+		s.attachNotice(result)
+		resp.Result = result
 	default:
 		resp.Error = &rpcError{rpcMethodNotFound, "method not found: " + req.Method}
 	}
-	return resp
+	return resp, isInit
 }
 
 // toolResult wraps a tool's output. A verdict that is not a pass is a normal
