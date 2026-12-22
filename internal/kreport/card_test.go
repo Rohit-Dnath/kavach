@@ -71,6 +71,13 @@ func TestCardNarrowFixRejected(t *testing.T) {
 	if got := strings.Count(svg, `rx="3" fill="#e5484d"`); got != 8 {
 		t.Errorf("failing cells = %d, want 8", got)
 	}
+	// The contour rings take the verdict's colour.
+	if got := strings.Count(svg, `fill="none" stroke="#e5484d"`); got != 18 {
+		t.Errorf("red contour rings = %d, want 18", got)
+	}
+	if fixed := renderCard(t, diffReport("fixed", "fixed", 5, 5)); strings.Count(fixed, `fill="none" stroke="#1baf7a"`) != 18 {
+		t.Error("fixed card should draw green contour rings")
+	}
 }
 
 func TestCardHeadlines(t *testing.T) {
@@ -83,7 +90,7 @@ func TestCardHeadlines(t *testing.T) {
 		{"fixed", "fixed", 47, 47, []string{"Fix verified", "every variant", ">47<"}},
 		{"fixed", "fixed", 0, 0, []string{"Fix verified", "No variants were checked."}},
 		{"still_failing", "still_failing@32", 0, 0, []string{"Fix rejected", "still fails on the new build"}},
-		{"unverified", "unverified", 3, 3, []string{"Not proven yet", "only 3 variants reproduce it (10 needed)"}},
+		{"unverified", "unverified", 3, 3, []string{"Not proven yet", "only 3 variants reproduce the crash (10 needed)."}},
 		{"regressed", "regressed(2)@9", 47, 47, []string{"Fix breaks earlier traffic", "earlier inputs unchanged by the fix"}},
 	}
 	for _, c := range cases {

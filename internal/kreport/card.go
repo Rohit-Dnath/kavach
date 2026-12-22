@@ -15,8 +15,8 @@ import (
 const FormatCard = "card"
 
 // The card follows the site's share image (web: app/og/home): black canvas,
-// Ember contour rings on the right fading out under the text, the
-// kavachlabs wordmark, and the orange site pill.
+// contour rings on the right fading out under the text (in the verdict's
+// colour), the kavachlabs wordmark, and the orange site pill.
 const (
 	cardW, cardH = 1200, 630
 	cardPad      = 72
@@ -28,7 +28,6 @@ const (
 	cardText  = "#f5f5f4"
 	cardMuted = "#b8b8b6"
 	cardDim   = "#a8a8a6"
-	cardEmber = "#ff8a3d"
 	cardBrand = "#ff4f00"
 	cardGreen = "#1baf7a"
 	cardRed   = "#e5484d"
@@ -76,7 +75,7 @@ func diffStory(d *DiffJSON) cardStory {
 		s.pass, s.all, s.statLabel = r.Passing, r.Counted, "earlier inputs unchanged by the fix"
 	case replay.StatusUnverified:
 		s.tone, s.headline = cardAmber, "Not proven yet"
-		s.sub = fmt.Sprintf("Passes the incident, but only %d %s reproduce it (%d needed).", v.Reproducing, plural(v.Reproducing, "variant", "variants"), v.Required)
+		s.sub = fmt.Sprintf("Passes, but only %d %s reproduce the crash (%d needed).", v.Reproducing, plural(v.Reproducing, "variant", "variants"), v.Required)
 	case replay.StatusInvariantViolated:
 		s.headline = "Fix breaks an invariant"
 		if d.Detail != "" {
@@ -105,7 +104,7 @@ func renderDiffCard(d *DiffJSON) string {
 		`<stop offset="0" stop-color="#000"/><stop offset="0.55" stop-color="#000"/>` +
 		`<stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>` + "\n")
 	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="%s"/>`+"\n", cardW, cardH, cardBG)
-	writeCardContours(&b)
+	writeCardContours(&b, s.tone)
 	fmt.Fprintf(&b, `<rect width="820" height="%d" fill="url(#fade)"/>`+"\n", cardH)
 
 	// Header: the wordmark on the left, the raw verdict on the right.
@@ -162,9 +161,10 @@ func renderDiffCard(d *DiffJSON) string {
 	return b.String()
 }
 
-// writeCardContours draws closed, wobbly Ember rings around a peak on the
-// right: the same topography as the site's share image.
-func writeCardContours(b *strings.Builder) {
+// writeCardContours draws closed, wobbly rings around a peak on the right:
+// the same topography as the site's share image, tinted with the verdict's
+// colour so the result reads before the words do.
+func writeCardContours(b *strings.Builder, tone string) {
 	const cx, cy = 930.0, 360.0
 	for k := 1; k <= 18; k++ {
 		base := 26 * float64(k)
@@ -185,7 +185,7 @@ func writeCardContours(b *strings.Builder) {
 			width = 2.2
 		}
 		fmt.Fprintf(b, `Z" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f"/>`+"\n",
-			cardEmber, width, math.Max(0.12, 0.85-float64(k-1)*0.04))
+			tone, width, math.Max(0.12, 0.85-float64(k-1)*0.04))
 	}
 }
 
