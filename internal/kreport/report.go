@@ -31,7 +31,7 @@ const (
 
 // RenderOptions configures report rendering.
 type RenderOptions struct {
-	Format string // "md" (default), "pr", "issue", "json"
+	Format string // "md" (default), "pr", "issue", "json", "card" (SVG, diff only)
 	Kind   string // "auto" (default), "explore", "diff", "compose"
 	Bin    string // optional host command override for exact replay commands
 }
@@ -163,7 +163,7 @@ type NormalizedReport struct {
 func Render(raw []byte, opts RenderOptions) (string, error) {
 	format := normalizeFormat(opts.Format)
 	if format == "" {
-		return "", fmt.Errorf("kreport: unsupported format %q (expected md, pr, issue, or json)", opts.Format)
+		return "", fmt.Errorf("kreport: unsupported format %q (expected md, pr, issue, json, or card)", opts.Format)
 	}
 	kind := strings.ToLower(strings.TrimSpace(opts.Kind))
 	if kind == "" {
@@ -182,6 +182,9 @@ func Render(raw []byte, opts RenderOptions) (string, error) {
 		}
 		kind = detected
 	}
+	if format == FormatCard && kind != KindDiff {
+		return "", fmt.Errorf("kreport: the card format renders kavach diff reports only, got %s", kind)
+	}
 
 	switch kind {
 	case KindExplore:
@@ -199,11 +202,17 @@ func Render(raw []byte, opts RenderOptions) (string, error) {
 			if err := json.Unmarshal(raw, &multi); err != nil {
 				return "", fmt.Errorf("kreport: decode multi-fixture diff JSON: %w", err)
 			}
+			if format == FormatCard {
+				return renderDiffCard(mergeDiffs(&multi)), nil
+			}
 			return renderDiffMulti(&multi, format, opts.Bin)
 		}
 		var diff DiffJSON
 		if err := json.Unmarshal(raw, &diff); err != nil {
 			return "", fmt.Errorf("kreport: decode diff JSON: %w", err)
+		}
+		if format == FormatCard {
+			return renderDiffCard(&diff), nil
 		}
 		return renderDiffSingle(&diff, format, opts.Bin)
 	case KindCompose:
@@ -240,6 +249,8 @@ func normalizeFormat(f string) string {
 		return FormatIssue
 	case "json":
 		return FormatJSON
+	case "card", "svg":
+		return FormatCard
 	default:
 		return ""
 	}

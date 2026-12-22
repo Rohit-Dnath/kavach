@@ -10,7 +10,7 @@ import (
 
 func cmdReport(u ui, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlags("report", stderr)
-	format := fs.String("format", kreport.FormatMarkdown, "output format: md|pr|issue|json")
+	format := fs.String("format", kreport.FormatMarkdown, "output format: md|pr|issue|json|card (card: shareable SVG of a diff verdict)")
 	kind := fs.String("kind", kreport.KindAuto, "input JSON kind: auto|explore|diff|compose|rules_check")
 	bin := fs.String("bin", "", "override host command in generated replay commands")
 	var outPath string
