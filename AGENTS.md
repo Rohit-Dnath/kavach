@@ -126,7 +126,7 @@ walks through this loop.
 | `variant_failed(K)@N` | The recorded incident passes, but variant `K` still fails at its input `N`. | Your fix is too narrow. Replay the saved variant. |
 | `regressed(K)@N` | The recorded incident and its variants pass, but on regression variant `K` the new build's outputs at input `N` differ from the old build's (or it failed). | Your fix changed behaviour on an input like the failing one that the old build handled without failing. Replay the saved variant (`regressions.checks[].file`) on both builds with `--json`, and check which output the specification calls for before changing code. |
 | `reordered_effects@N` | With `--strict-effect-order`, `--new` swapped the intra-step execution order of mutating gateway calls and emitted outputs at input `N` relative to `--old`. | Check cross-service causal ordering before reordering side effects, or declare an explicit `causal_order` invariant. |
-| `unverified` | The recorded incident passes, but fewer than 10 variants reproduce it on the old build. | Report it; do not claim the fix is verified. |
+| `unverified` | The recorded incident passes, but fewer than 10 variants reproduce it on the old build, or the journal recorded no failure (an explore finding) so no variants could be built. | Report it; do not claim the fix is verified. Record the failure on the old build to get a real verdict. |
 | `still_failing@N` | The step of input `N` panicked or returned an error. | Keep working. |
 | `invariant_violated(X)@N` | Declared invariant `X` broke after input `N`. | Your fix corrupted state. |
 | `diverged@N` | A step before the failure produced different outputs from production. | Your fix changed behavior it should not have. |

@@ -386,7 +386,7 @@ func init() {
 			desc: "Verify a candidate fix: replay the fixture with the old (failing) and new binaries, then check the new binary against variants of the incident on which the old one fails the same way. " +
 				"The fix counts only when verdict is \"fixed\". variant_failed(K)@N: the fix is too narrow; the failing variant is saved (variants.checks[].file) and can be replayed with kavach_replay. " +
 				"regressed(K)@N: the fix changed the outputs for a variant of an earlier input that resembles the failing one and that the old build handled without failing; regressions.checks[].file is the saved variant, to replay on both builds with include_steps and compare the outputs. " +
-				"unverified: too few variants reproduce the incident to check the fix. Any other verdict is the new binary's replay of the fixture itself.",
+				"unverified: too few variants reproduce the incident to check the fix, or the fixture recorded no failure so no variants could be built. Any other verdict is the new binary's replay of the fixture itself.",
 			schema: obj(map[string]any{
 				"fixture":             str("path to the .kavach fixture"),
 				"old":                 str("host command for the code that failed"),

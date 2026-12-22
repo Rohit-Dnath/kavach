@@ -257,7 +257,7 @@ string is split into words like a shell would, and `kavach-host` is appended.
 | --- | --- | --- |
 | `fixed` | The recorded failure is gone, invariants hold, earlier steps match production, and every variant passes. | Done. |
 | `variant_failed(K)@N` | The recorded incident passes, but variant `K` still fails at its input `N`. | Your fix is too narrow. Replay the saved variant. |
-| `unverified` | The recorded incident passes, but fewer than 10 variants reproduce it on the old build. | Report it; do not claim the fix is verified. |
+| `unverified` | The recorded incident passes, but fewer than 10 variants reproduce it on the old build, or the journal recorded no failure (an explore finding) so no variants could be built. | Report it; do not claim the fix is verified. Record the failure on the old build to get a real verdict. |
 | `still_failing@N` | The step of input `N` panicked or returned an error. | Keep working. |
 | `invariant_violated(X)@N` | Declared invariant `X` broke after input `N`. | Your fix corrupted state. |
 | `diverged@N` | A step before the failure produced different outputs from production. | Your fix changed behavior it should not have. |
