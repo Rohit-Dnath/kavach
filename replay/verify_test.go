@@ -259,6 +259,37 @@ func TestVerifyUnverifiedAndDisabled(t *testing.T) {
 	}
 }
 
+// An explore finding is a journal that recorded no failure but fails when the
+// old build replays it. No variants can be built from it, so it is not proof.
+func TestVerifyOldFailsWithoutRecordedFailure(t *testing.T) {
+	frozenBob := func() kavach.Handler { return &wallet{bal: map[string]int64{}, failOn: "bob"} }
+	j := recordHealthyJournal(t, newWallet(), "alice:10", "bob:5", "carol:3")
+
+	tests := []struct {
+		name       string
+		oldHandler func() kavach.Handler
+		wantStatus replay.Status
+		wantDetail string
+	}{
+		{name: "old build fails on replay", oldHandler: frozenBob, wantStatus: replay.StatusUnverified, wantDetail: "recorded no failure"},
+		{name: "both builds pass", oldHandler: newWallet, wantStatus: replay.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := replay.Verify(j, tt.oldHandler, newWallet, replay.VerifyOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Status != tt.wantStatus || v.Candidates != 0 || !strings.Contains(v.Detail, tt.wantDetail) {
+				t.Fatalf("got %s with %d candidates: %q", v, v.Candidates, v.Detail)
+			}
+			if tt.wantStatus == replay.StatusUnverified && v.Passed() {
+				t.Fatalf("an unverified verdict must not pass")
+			}
+		})
+	}
+}
+
 func TestVerifyParallelMatchesSerial(t *testing.T) {
 	j := crashJournal(t)
 	a, _ := json.Marshal(verify(t, j, fixedWallet, replay.VerifyOptions{}))
