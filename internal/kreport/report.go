@@ -31,7 +31,7 @@ const (
 
 // RenderOptions configures report rendering.
 type RenderOptions struct {
-	Format string // "md" (default), "pr", "issue", "json", "card" (SVG, diff only)
+	Format string // "md" (default), "pr", "issue", "json", "card" (SVG, diff only), "png" (the card as PNG bytes)
 	Kind   string // "auto" (default), "explore", "diff", "compose"
 	Bin    string // optional host command override for exact replay commands
 }
@@ -163,7 +163,7 @@ type NormalizedReport struct {
 func Render(raw []byte, opts RenderOptions) (string, error) {
 	format := normalizeFormat(opts.Format)
 	if format == "" {
-		return "", fmt.Errorf("kreport: unsupported format %q (expected md, pr, issue, json, or card)", opts.Format)
+		return "", fmt.Errorf("kreport: unsupported format %q (expected md, pr, issue, json, card, or png)", opts.Format)
 	}
 	kind := strings.ToLower(strings.TrimSpace(opts.Kind))
 	if kind == "" {
@@ -182,7 +182,8 @@ func Render(raw []byte, opts RenderOptions) (string, error) {
 		}
 		kind = detected
 	}
-	if format == FormatCard && kind != KindDiff {
+	isCard := format == FormatCard || format == FormatCardPNG
+	if isCard && kind != KindDiff {
 		return "", fmt.Errorf("kreport: the card format renders kavach diff reports only, got %s", kind)
 	}
 
@@ -202,8 +203,8 @@ func Render(raw []byte, opts RenderOptions) (string, error) {
 			if err := json.Unmarshal(raw, &multi); err != nil {
 				return "", fmt.Errorf("kreport: decode multi-fixture diff JSON: %w", err)
 			}
-			if format == FormatCard {
-				return renderDiffCard(mergeDiffs(&multi)), nil
+			if isCard {
+				return renderCard(mergeDiffs(&multi), format)
 			}
 			return renderDiffMulti(&multi, format, opts.Bin)
 		}
@@ -211,8 +212,8 @@ func Render(raw []byte, opts RenderOptions) (string, error) {
 		if err := json.Unmarshal(raw, &diff); err != nil {
 			return "", fmt.Errorf("kreport: decode diff JSON: %w", err)
 		}
-		if format == FormatCard {
-			return renderDiffCard(&diff), nil
+		if isCard {
+			return renderCard(&diff, format)
 		}
 		return renderDiffSingle(&diff, format, opts.Bin)
 	case KindCompose:
@@ -251,9 +252,20 @@ func normalizeFormat(f string) string {
 		return FormatJSON
 	case "card", "svg":
 		return FormatCard
+	case "png", "card-png":
+		return FormatCardPNG
 	default:
 		return ""
 	}
+}
+
+// renderCard returns the card as SVG text, or as PNG bytes in a string.
+func renderCard(d *DiffJSON, format string) (string, error) {
+	if format == FormatCardPNG {
+		b, err := renderDiffCardPNG(d)
+		return string(b), err
+	}
+	return renderDiffCard(d), nil
 }
 
 func detectKind(top map[string]json.RawMessage) (string, error) {

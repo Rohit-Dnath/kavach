@@ -12,7 +12,21 @@ import (
 
 // FormatCard renders a `kavach diff` report as a 1200x630 SVG verdict card:
 // one image that says whether the fix was accepted, and if not, why.
-const FormatCard = "card"
+// FormatCardPNG renders the same card as a PNG, for places that refuse SVG
+// (X, LinkedIn, Slack previews, GitHub comments).
+const (
+	FormatCard    = "card"
+	FormatCardPNG = "png"
+)
+
+// CardFormatFor picks the card format from an output file name: PNG for
+// .png, SVG otherwise.
+func CardFormatFor(name string) string {
+	if strings.EqualFold(path.Ext(strings.ReplaceAll(name, `\`, "/")), ".png") {
+		return FormatCardPNG
+	}
+	return FormatCard
+}
 
 // The card follows the site's share image (web: app/og/home): black canvas,
 // contour rings on the right fading out under the text (in the verdict's
@@ -35,7 +49,7 @@ const (
 	cardEmpty = "#2a2a2a"
 
 	cardSans = `'Instrument Sans', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`
-	cardMono = `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+	cardMono = `'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
 )
 
 //go:embed assets/kavachlabs-banner.svg
@@ -93,48 +107,78 @@ func diffStory(d *DiffJSON) cardStory {
 	return s
 }
 
-// renderDiffCard draws the verdict card. It shows the fixture's base name
-// only, never host commands or full paths, so it is safe to post.
-func renderDiffCard(d *DiffJSON) string {
+// The card is laid out once as a list of shapes; renderDiffCard writes them
+// as SVG and renderDiffCardPNG rasterises the same list, so the two formats
+// cannot drift apart.
+type cardShapeKind int
+
+const (
+	shapeRect cardShapeKind = iota // rounded rect, filled and/or stroked
+	shapeRing                      // closed polyline, stroked
+	shapeFade                      // the black-to-clear gradient over the rings
+	shapeText
+	shapeLogo
+)
+
+type cardSpan struct{ text, color string }
+
+type cardShape struct {
+	kind       cardShapeKind
+	x, y, w, h float64 // rect, fade and logo box; text anchor point
+	r          float64 // rect corner radius
+	fill       string
+	fillOp     float64 // 0 means opaque
+	stroke     string
+	strokeW    float64
+	strokeOp   float64 // 0 means opaque
+	pts        [][2]float64
+	spans      []cardSpan // text runs, drawn one after another
+	size       float64
+	bold, mono bool
+	center     bool
+	spacing    float64 // letter-spacing in px
+}
+
+// cardLayout places everything the card shows. It uses the fixture's base
+// name only, never host commands or full paths, so the card is safe to post.
+func cardLayout(d *DiffJSON) (cardStory, []cardShape) {
 	s := diffStory(d)
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-label="%s">`+"\n",
-		cardW, cardH, cardW, cardH, xmlEsc("Kavach fix verification: "+s.headline+". "+s.sub))
-	b.WriteString(`<defs><linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">` +
-		`<stop offset="0" stop-color="#000"/><stop offset="0.55" stop-color="#000"/>` +
-		`<stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>` + "\n")
-	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="%s"/>`+"\n", cardW, cardH, cardBG)
-	writeCardContours(&b, s.tone)
-	fmt.Fprintf(&b, `<rect width="820" height="%d" fill="url(#fade)"/>`+"\n", cardH)
+	text := func(x, y, size float64, color, t string) cardShape {
+		return cardShape{kind: shapeText, x: x, y: y, size: size, spans: []cardSpan{{t, color}}}
+	}
+	out := []cardShape{{kind: shapeRect, w: cardW, h: cardH, fill: cardBG}}
+	out = append(out, cardContours(s.tone)...)
+	out = append(out, cardShape{kind: shapeFade, w: 820, h: cardH})
 
 	// Header: the wordmark on the left, the raw verdict on the right.
-	writeCardLogo(&b, cardPad, 56, 176, 44)
+	out = append(out, cardShape{kind: shapeLogo, x: cardPad, y: 56, w: 176, h: 44, fill: cardText})
 	verdict := clip(d.Verdict, 32)
-	pillW := int(float64(len([]rune(verdict)))*13.2) + 40
-	fmt.Fprintf(&b, `<rect x="%d" y="58" width="%d" height="40" rx="20" fill="#000" fill-opacity="0.7" stroke="%s" stroke-width="1.5"/>`+"\n",
-		cardW-cardPad-pillW, pillW, s.tone)
-	fmt.Fprintf(&b, `<text x="%d" y="85" text-anchor="middle" font-family="%s" font-size="22" fill="%s">%s</text>`+"\n",
-		cardW-cardPad-pillW/2, cardMono, s.tone, xmlEsc(verdict))
+	pillW := float64(int(float64(len([]rune(verdict)))*13.2) + 40)
+	out = append(out, cardShape{kind: shapeRect, x: cardW - cardPad - pillW, y: 58, w: pillW, h: 40, r: 20,
+		fill: "#000", fillOp: 0.7, stroke: s.tone, strokeW: 1.5})
+	pill := text(cardW-cardPad-pillW/2, 85, 22, s.tone, verdict)
+	pill.mono, pill.center = true, true
+	out = append(out, pill)
 
-	fmt.Fprintf(&b, `<text x="%d" y="200" font-family="%s" font-size="76" font-weight="600" letter-spacing="-2.5" fill="%s">%s</text>`+"\n",
-		cardPad, cardSans, s.tone, xmlEsc(s.headline))
-	fmt.Fprintf(&b, `<text x="%d" y="248" font-family="%s" font-size="27" fill="%s">%s</text>`+"\n",
-		cardPad, cardSans, cardText, xmlEsc(clip(s.sub, 64)))
+	head := text(cardPad, 200, 76, s.tone, s.headline)
+	head.bold, head.spacing = true, -2.5
+	out = append(out, head, text(cardPad, 248, 27, cardText, clip(s.sub, 64)))
 
 	if s.all > 0 {
-		fmt.Fprintf(&b, `<text x="%d" y="360" font-family="%s" font-size="100" font-weight="600" letter-spacing="-3" fill="%s">%d<tspan fill="%s"> / %d</tspan></text>`+"\n",
-			cardPad, cardSans, s.tone, s.pass, cardDim, s.all)
-		fmt.Fprintf(&b, `<text x="%d" y="400" font-family="%s" font-size="24" fill="%s">%s</text>`+"\n",
-			cardPad, cardSans, cardMuted, xmlEsc(s.statLabel))
-		writeCardMeter(&b, s.pass, s.all, 428)
+		stat := cardShape{kind: shapeText, x: cardPad, y: 360, size: 100, bold: true, spacing: -3,
+			spans: []cardSpan{{fmt.Sprint(s.pass), s.tone}, {fmt.Sprintf(" / %d", s.all), cardDim}}}
+		out = append(out, stat, text(cardPad, 400, 24, cardMuted, s.statLabel))
+		out = append(out, cardMeter(s.pass, s.all, 428)...)
 	} else {
 		// No variants to count: show what each build did on the recorded journal.
 		for i, row := range [][2]string{{"old build", d.Old}, {"new build", d.New}} {
 			if row[1] == "" {
 				continue
 			}
-			fmt.Fprintf(&b, `<text x="%d" y="%d" font-family="%s" font-size="30" fill="%s">%s<tspan x="%d" fill="%s">%s</tspan></text>`+"\n",
-				cardPad, 340+i*52, cardMono, cardDim, row[0], cardPad+220, cardText, xmlEsc(clip(row[1], 28)))
+			y := float64(340 + i*52)
+			label, val := text(cardPad, y, 30, cardDim, row[0]), text(cardPad+220, y, 30, cardText, clip(row[1], 28))
+			label.mono, val.mono = true, true
+			out = append(out, label, val)
 		}
 	}
 
@@ -149,58 +193,127 @@ func renderDiffCard(d *DiffJSON) string {
 	if d.WallMS > 0 {
 		foot = append(foot, fmt.Sprintf("%.1f ms", d.WallMS))
 	}
-	fmt.Fprintf(&b, `<text x="%d" y="514" font-family="%s" font-size="20" fill="%s">%s</text>`+"\n",
-		cardPad, cardMono, cardDim, xmlEsc(strings.Join(foot, "  ·  ")))
-	fmt.Fprintf(&b, `<text x="%d" y="584" font-family="%s" font-size="26" fill="%s">Replay the crash. Prove the fix.</text>`+"\n",
-		cardPad, cardSans, cardMuted)
+	footer := text(cardPad, 514, 20, cardDim, strings.Join(foot, "  ·  "))
+	footer.mono = true
+	out = append(out, footer, text(cardPad, 584, 26, cardMuted, "Replay the crash. Prove the fix."))
 	const siteW = 264
-	fmt.Fprintf(&b, `<rect x="%d" y="548" width="%d" height="56" rx="28" fill="%s"/>`+"\n", cardW-cardPad-siteW, siteW, cardBrand)
-	fmt.Fprintf(&b, `<text x="%d" y="584" text-anchor="middle" font-family="%s" font-size="24" font-weight="600" fill="#ffffff">thekavachlabs.com</text>`+"\n",
-		cardW-cardPad-siteW/2, cardSans)
+	out = append(out, cardShape{kind: shapeRect, x: cardW - cardPad - siteW, y: 548, w: siteW, h: 56, r: 28, fill: cardBrand})
+	site := text(cardW-cardPad-siteW/2, 584, 24, "#ffffff", "thekavachlabs.com")
+	site.bold, site.center = true, true
+	return s, append(out, site)
+}
+
+// renderDiffCard writes the card as SVG.
+func renderDiffCard(d *DiffJSON) string {
+	s, shapes := cardLayout(d)
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-label="%s">`+"\n",
+		cardW, cardH, cardW, cardH, xmlEsc("Kavach fix verification: "+s.headline+". "+s.sub))
+	b.WriteString(`<defs><linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">` +
+		`<stop offset="0" stop-color="#000"/><stop offset="0.55" stop-color="#000"/>` +
+		`<stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>` + "\n")
+	for _, sh := range shapes {
+		writeSVGShape(&b, sh)
+	}
 	b.WriteString("</svg>\n")
 	return b.String()
 }
 
-// writeCardContours draws closed, wobbly rings around a peak on the right:
-// the same topography as the site's share image, tinted with the verdict's
-// colour so the result reads before the words do.
-func writeCardContours(b *strings.Builder, tone string) {
-	const cx, cy = 930.0, 360.0
-	for k := 1; k <= 18; k++ {
-		base := 26 * float64(k)
-		kf := float64(k)
+func writeSVGShape(b *strings.Builder, sh cardShape) {
+	switch sh.kind {
+	case shapeRect:
+		b.WriteString("<rect")
+		if sh.x != 0 || sh.y != 0 {
+			fmt.Fprintf(b, ` x="%g" y="%g"`, sh.x, sh.y)
+		}
+		fmt.Fprintf(b, ` width="%g" height="%g"`, sh.w, sh.h)
+		if sh.r > 0 {
+			fmt.Fprintf(b, ` rx="%g"`, sh.r)
+		}
+		fmt.Fprintf(b, ` fill="%s"`, sh.fill)
+		if sh.fillOp > 0 {
+			fmt.Fprintf(b, ` fill-opacity="%g"`, sh.fillOp)
+		}
+		if sh.stroke != "" {
+			fmt.Fprintf(b, ` stroke="%s" stroke-width="%g"`, sh.stroke, sh.strokeW)
+		}
+		b.WriteString("/>\n")
+	case shapeRing:
 		b.WriteString(`<path d="`)
-		for i := 0; i <= 96; i++ {
-			a := float64(i) / 96 * 2 * math.Pi
-			wobble := 1 + 0.11*math.Sin(3*a+kf*0.35) + 0.06*math.Sin(5*a-kf*0.6) + 0.04*math.Cos(2*a+kf)
-			r := base * wobble
+		for i, p := range sh.pts {
 			cmd := "L"
 			if i == 0 {
 				cmd = "M"
 			}
-			fmt.Fprintf(b, "%s%.1f %.1f ", cmd, cx+math.Cos(a)*r*1.55, cy+math.Sin(a)*r*0.82)
+			fmt.Fprintf(b, "%s%.1f %.1f ", cmd, p[0], p[1])
+		}
+		fmt.Fprintf(b, `Z" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f"/>`+"\n", sh.stroke, sh.strokeW, sh.strokeOp)
+	case shapeFade:
+		fmt.Fprintf(b, `<rect width="%g" height="%g" fill="url(#fade)"/>`+"\n", sh.w, sh.h)
+	case shapeLogo:
+		logo := strings.Replace(cardLogoSVG, `width="481" height="120"`,
+			fmt.Sprintf(`x="%g" y="%g" width="%g" height="%g"`, sh.x, sh.y, sh.w, sh.h), 1)
+		logo = strings.ReplaceAll(logo, "#000000", sh.fill)
+		b.WriteString(strings.TrimSpace(logo) + "\n")
+	case shapeText:
+		family := cardSans
+		if sh.mono {
+			family = cardMono
+		}
+		fmt.Fprintf(b, `<text x="%g" y="%g"`, sh.x, sh.y)
+		if sh.center {
+			b.WriteString(` text-anchor="middle"`)
+		}
+		fmt.Fprintf(b, ` font-family="%s" font-size="%g"`, family, sh.size)
+		if sh.bold {
+			b.WriteString(` font-weight="600"`)
+		}
+		if sh.spacing != 0 {
+			fmt.Fprintf(b, ` letter-spacing="%g"`, sh.spacing)
+		}
+		fmt.Fprintf(b, ` fill="%s">%s`, sh.spans[0].color, xmlEsc(sh.spans[0].text))
+		for _, sp := range sh.spans[1:] {
+			fmt.Fprintf(b, `<tspan fill="%s">%s</tspan>`, sp.color, xmlEsc(sp.text))
+		}
+		b.WriteString("</text>\n")
+	}
+}
+
+// cardContours draws closed, wobbly rings around a peak on the right: the
+// same topography as the site's share image, tinted with the verdict's
+// colour so the result reads before the words do.
+func cardContours(tone string) []cardShape {
+	const cx, cy = 930.0, 360.0
+	var out []cardShape
+	for k := 1; k <= 18; k++ {
+		base := 26 * float64(k)
+		kf := float64(k)
+		pts := make([][2]float64, 0, 97)
+		for i := 0; i <= 96; i++ {
+			a := float64(i) / 96 * 2 * math.Pi
+			wobble := 1 + 0.11*math.Sin(3*a+kf*0.35) + 0.06*math.Sin(5*a-kf*0.6) + 0.04*math.Cos(2*a+kf)
+			r := base * wobble
+			// Round as the SVG prints, so both formats trace the same ring.
+			pts = append(pts, [2]float64{math.Round((cx+math.Cos(a)*r*1.55)*10) / 10, math.Round((cy+math.Sin(a)*r*0.82)*10) / 10})
 		}
 		width := 1.3
 		if (k-1)%5 == 4 {
 			width = 2.2
 		}
-		fmt.Fprintf(b, `Z" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f"/>`+"\n",
-			tone, width, math.Max(0.12, 0.85-float64(k-1)*0.04))
+		out = append(out, cardShape{kind: shapeRing, pts: pts, stroke: tone, strokeW: width,
+			strokeOp: math.Round(math.Max(0.12, 0.85-float64(k-1)*0.04)*100) / 100})
 	}
+	return out
 }
 
-// writeCardLogo places the kavachlabs wordmark, recoloured for the dark card.
-func writeCardLogo(b *strings.Builder, x, y, w, h int) {
-	logo := strings.Replace(cardLogoSVG, `width="481" height="120"`,
-		fmt.Sprintf(`x="%d" y="%d" width="%d" height="%d"`, x, y, w, h), 1)
-	logo = strings.ReplaceAll(logo, "#000000", cardText)
-	b.WriteString(strings.TrimSpace(logo) + "\n")
-}
-
-// writeCardMeter draws one cell per check (passes first, then failures) in
-// rows of up to cardRowCells, or a split bar when there are too many checks
-// for cells to stay readable.
-func writeCardMeter(b *strings.Builder, pass, all int, y int) {
+// cardMeter draws one cell per check (passes first, then failures) in rows
+// of up to cardRowCells, or a split bar when there are too many checks for
+// cells to stay readable.
+func cardMeter(pass, all int, y int) []cardShape {
+	var out []cardShape
+	rect := func(x, y, w, h, r int, fill string) {
+		out = append(out, cardShape{kind: shapeRect, x: float64(x), y: float64(y), w: float64(w), h: float64(h), r: float64(r), fill: fill})
+	}
 	fail := all - pass
 	if all <= cardMaxCells {
 		const gap, maxCell = 5, 24
@@ -212,19 +325,19 @@ func writeCardMeter(b *strings.Builder, pass, all int, y int) {
 				fill = cardRed
 			}
 			row, col := i/cardRowCells, i%cardRowCells
-			fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="%d" rx="3" fill="%s"/>`+"\n",
-				cardPad+col*(cell+gap), y+row*(cell+gap), cell, cell, fill)
+			rect(cardPad+col*(cell+gap), y+row*(cell+gap), cell, cell, 3, fill)
 		}
-		return
+		return out
 	}
-	fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="18" rx="9" fill="%s"/>`+"\n", cardPad, y, cardMeterW, cardEmpty)
+	rect(cardPad, y, cardMeterW, 18, 9, cardEmpty)
 	pw := cardMeterW * pass / all
 	if pass > 0 {
-		fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="18" rx="9" fill="%s"/>`+"\n", cardPad, y, pw, cardGreen)
+		rect(cardPad, y, pw, 18, 9, cardGreen)
 	}
 	if fail > 0 {
-		fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="18" rx="9" fill="%s"/>`+"\n", cardPad+pw, y, cardMeterW-pw, cardRed)
+		rect(cardPad+pw, y, cardMeterW-pw, 18, 9, cardRed)
 	}
+	return out
 }
 
 // mergeDiffs folds a multi-fixture report into one card: counts are summed

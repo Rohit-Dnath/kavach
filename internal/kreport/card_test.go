@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"image/color"
+	"image/png"
 	"io"
 	"strings"
 	"testing"
@@ -137,9 +139,61 @@ func TestCardMultiFixture(t *testing.T) {
 	}
 }
 
+func TestCardPNG(t *testing.T) {
+	raw, err := json.Marshal(diffReport("variant_failed", "variant_failed(4)@32", 47, 39))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCardPNG})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(strings.NewReader(out))
+	if err != nil {
+		t.Fatalf("not a PNG: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1200 || b.Dy() != 630 {
+		t.Fatalf("size = %v, want 1200x630", b)
+	}
+	// Same layout as the SVG: 18px cells from x=72, y=428, 5px apart, 30 a row.
+	near := func(x, y int, want color.RGBA) {
+		t.Helper()
+		r, g, b, _ := img.At(x, y).RGBA()
+		got := color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
+		d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
+		if d(got.R, want.R)+d(got.G, want.G)+d(got.B, want.B) > 24 {
+			t.Errorf("pixel (%d,%d) = %v, want about %v", x, y, got, want)
+		}
+	}
+	green, red, brand := color.RGBA{0x1b, 0xaf, 0x7a, 255}, color.RGBA{0xe5, 0x48, 0x4d, 255}, color.RGBA{0xff, 0x4f, 0x00, 255}
+	near(81, 437, green)          // first cell passes
+	near(288, 437, green)         // tenth cell, first row
+	near(288, 460, red)           // 40th cell fails (39 pass)
+	near(1200-72-250, 576, brand) // site pill
+	near(10, 10, color.RGBA{0, 0, 0, 255})
+
+	again, _ := kreport.Render(raw, kreport.RenderOptions{Format: "png"})
+	if again != out {
+		t.Error("PNG output is not deterministic")
+	}
+}
+
+func TestCardFormatFor(t *testing.T) {
+	for name, want := range map[string]string{
+		"card.png": kreport.FormatCardPNG, `out\CARD.PNG`: kreport.FormatCardPNG,
+		"card.svg": kreport.FormatCard, "card": kreport.FormatCard, "png/card.svg": kreport.FormatCard,
+	} {
+		if got := kreport.CardFormatFor(name); got != want {
+			t.Errorf("CardFormatFor(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestCardRejectsNonDiffReports(t *testing.T) {
 	raw := []byte(`{"schedules_run": 3, "passed": true}`)
-	if _, err := kreport.Render(raw, kreport.RenderOptions{Format: "card"}); err == nil || !strings.Contains(err.Error(), "diff reports only") {
-		t.Fatalf("err = %v, want diff-only error", err)
+	for _, f := range []string{"card", "png"} {
+		if _, err := kreport.Render(raw, kreport.RenderOptions{Format: f}); err == nil || !strings.Contains(err.Error(), "diff reports only") {
+			t.Fatalf("%s: err = %v, want diff-only error", f, err)
+		}
 	}
 }

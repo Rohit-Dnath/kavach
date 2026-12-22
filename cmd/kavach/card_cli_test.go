@@ -71,4 +71,25 @@ func TestDiffCard(t *testing.T) {
 	if code != exitPass || !strings.Contains(out, "Fix verified") {
 		t.Fatalf("report --format card exit %d:\n%s%s", code, out, errs)
 	}
+
+	// A .png path gets a PNG, from diff and from report.
+	pngSig := "\x89PNG\r\n\x1a\n"
+	pngCard := filepath.Join(work, "card.png")
+	code, out, errs = runCLI(t, "diff", "--variants", "3", "--regressions", "0", "--card", pngCard, incPath, "--old", host+" sloppy", "--new", host+" good")
+	if code != exitPass {
+		t.Fatalf("diff --card x.png exit %d:\n%s%s", code, out, errs)
+	}
+	reportPNG := filepath.Join(work, "report.png")
+	if code, out, errs = runCLI(t, "report", "--format", "card", "-o", reportPNG, jsonPath); code != exitPass {
+		t.Fatalf("report -o x.png exit %d:\n%s%s", code, out, errs)
+	}
+	for _, p := range []string{pngCard, reportPNG} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(b), pngSig) {
+			t.Fatalf("%s is not a PNG", p)
+		}
+	}
 }

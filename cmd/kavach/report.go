@@ -10,7 +10,7 @@ import (
 
 func cmdReport(u ui, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlags("report", stderr)
-	format := fs.String("format", kreport.FormatMarkdown, "output format: md|pr|issue|json|card (card: shareable SVG of a diff verdict)")
+	format := fs.String("format", kreport.FormatMarkdown, "output format: md|pr|issue|json|card|png (card: shareable SVG of a diff verdict, png: the same card as PNG; card with -o FILE.png writes PNG)")
 	kind := fs.String("kind", kreport.KindAuto, "input JSON kind: auto|explore|diff|compose|rules_check")
 	bin := fs.String("bin", "", "override host command in generated replay commands")
 	var outPath string
@@ -36,8 +36,12 @@ func cmdReport(u ui, args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		return exitError
 	}
 
+	f := *format
+	if outPath != "" && (f == kreport.FormatCard || f == "svg") {
+		f = kreport.CardFormatFor(outPath)
+	}
 	rendered, err := kreport.Render(raw, kreport.RenderOptions{
-		Format: *format,
+		Format: f,
 		Kind:   *kind,
 		Bin:    *bin,
 	})

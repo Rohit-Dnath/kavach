@@ -47,7 +47,7 @@ func cmdDiff(u ui, args []string, stdout, stderr io.Writer) int {
 	repeat := fs.Int("repeat", 1, "replay the recorded fixture N times per build to detect non-deterministic intra-step effect ordering")
 	keep := fs.String("keep", "", "directory to save failing variants in (default: a new temporary directory)")
 	asJSON := fs.Bool("json", false, "print the verification as JSON")
-	cardPath := fs.String("card", "", "also save the verdict as a shareable SVG card to FILE")
+	cardPath := fs.String("card", "", "also save the verdict as a shareable card to FILE (PNG if FILE ends in .png, else SVG)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return exitUsage
@@ -107,15 +107,15 @@ func cmdDiff(u ui, args []string, stdout, stderr io.Writer) int {
 	return exitPassOrFail(o.v.Passed())
 }
 
-// saveDiffCard renders a diff report as an SVG verdict card and writes it to
-// path. It mentions the card on stdout only in human-readable mode, so --json
-// output stays a single JSON document.
+// saveDiffCard renders a diff report as a verdict card (PNG for a .png path,
+// SVG otherwise) and writes it to path. It mentions the card on stdout only
+// in human-readable mode, so --json output stays a single JSON document.
 func saveDiffCard(u ui, path string, report any, announce bool, stdout, stderr io.Writer) int {
 	raw, err := json.Marshal(report)
 	if err == nil {
-		var svg string
-		if svg, err = kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCard, Kind: kreport.KindDiff}); err == nil {
-			err = writeFileEnsuringDir(path, []byte(svg), 0o644)
+		var card string
+		if card, err = kreport.Render(raw, kreport.RenderOptions{Format: kreport.CardFormatFor(path), Kind: kreport.KindDiff}); err == nil {
+			err = writeFileEnsuringDir(path, []byte(card), 0o644)
 		}
 	}
 	if err != nil {

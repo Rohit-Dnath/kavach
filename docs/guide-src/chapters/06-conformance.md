@@ -155,7 +155,7 @@ Every SDK reads the suites from `KAVACH_SPEC_DIR`, defaulting to the repository'
 | `kavach list [dir]` | every `*.kavach` under `dir`, with its failure or variant | `listIncidents` |
 | `kavach inspect <fixture> [--full] [--json]` | each record, one per line | `journal.ReadFile` |
 | `kavach replay <fixture> --bin <host-command>` | replay through a host; prints status, detail, drift, changes | `replay.RunHost` |
-| `kavach diff <fixture> --old <cmd> --new <cmd> [--variants N] [--keep DIR] [--card FILE]` | verify a fix; saves failing variants and, with `--card`, an SVG verdict card | `replay.VerifyWith` |
+| `kavach diff <fixture> --old <cmd> --new <cmd> [--variants N] [--keep DIR] [--card FILE]` | verify a fix; saves failing variants and, with `--card`, a verdict card (PNG if FILE ends in `.png`, else SVG) | `replay.VerifyWith` |
 | `kavach mcp` | the same as an MCP server on stdin/stdout | `serveMCP` |
 
 `--bin` defaults to `$KAVACH_BIN`. `--variants 0` checks only the recorded journal. The exit status is part of the interface:
