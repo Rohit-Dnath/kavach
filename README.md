@@ -203,6 +203,8 @@ kavach install-mcp          # configures .mcp.json (or --target claude | cursor 
 kavach skills               # installs all 6 Agent Skills (or: npx skills@latest add kavachlabs/kavach)
 ```
 
+When a newer release is out, `kavach mcp` and `kavach version` tell you once, with the upgrade command for how you installed it. The check runs at most once a day, never blocks, and stays off in CI; set `KAVACH_NO_UPDATE_CHECK=1` to turn it off.
+
 | Skill | What it teaches your agent |
 | --- | --- |
 | [`/kavach-hunt`](skills/kavach-hunt/SKILL.md) | Hunt proactively before production crashes: write 3–5 doc-quoted invariants, record seed flows with `kavach dev`, run `kavach explore`, and triage every finding. |
