@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/kavachlabs/kavach/replay"
@@ -107,6 +108,69 @@ func diffStory(d *DiffJSON) cardStory {
 	return s
 }
 
+// cardInvariantRE matches a verdict that names the invariant it broke, e.g.
+// "invariant_violated(balance_non_negative)@7".
+var cardInvariantRE = regexp.MustCompile(`^` + string(replay.StatusInvariantViolated) + `\((.+)\)(@\d+)?$`)
+
+// cardInvariant returns which build broke the invariant behind the verdict and
+// its name, or "" when none was broken (a plain panic, say). A rejected fix
+// names what the new build broke; a passing one names what the old build
+// broke. It uses rule names only: details can hold recorded data.
+func cardInvariant(d *DiffJSON) (build, broken string) {
+	var lead string
+	var verdicts []string
+	switch replay.Status(d.Status) {
+	case replay.StatusVariantFailed, replay.StatusStillFailing, replay.StatusInvariantViolated:
+		build, lead = "new build", d.Verdict
+		verdicts = append(verdicts, d.New)
+		for _, c := range d.Variants.Checks {
+			if c.Reproduces && !c.Passed {
+				verdicts = append(verdicts, c.New)
+			}
+		}
+	case replay.StatusFixed, replay.StatusOK, replay.StatusUnverified:
+		build = "old build"
+		verdicts = append(verdicts, d.Old)
+		for _, c := range d.Variants.Checks {
+			if c.Reproduces {
+				verdicts = append(verdicts, c.Old)
+			}
+		}
+	}
+
+	// The invariant in the verdict itself leads, else the most frequent one.
+	var top string
+	counts := map[string]int{}
+	if m := cardInvariantRE.FindStringSubmatch(lead); m != nil {
+		top = m[1]
+		counts[top] = len(verdicts) + 1
+	}
+	for _, v := range verdicts {
+		if m := cardInvariantRE.FindStringSubmatch(v); m != nil {
+			counts[m[1]]++
+		}
+	}
+	for _, v := range verdicts {
+		if m := cardInvariantRE.FindStringSubmatch(v); m != nil && counts[m[1]] > counts[top] {
+			top = m[1]
+		}
+	}
+	if top == "" {
+		return "", ""
+	}
+	broken = fmt.Sprintf("%s(%s)", replay.StatusInvariantViolated, clip(top, 40))
+	if more := len(counts) - 1; more > 0 {
+		broken += fmt.Sprintf(" +%d more", more)
+	}
+	return build, broken
+}
+
+// shortVerdict drops the invariant's name, which has its own line on the
+// card: "invariant_violated(x)@7" becomes "invariant_violated@7".
+func shortVerdict(v string) string {
+	return cardInvariantRE.ReplaceAllString(v, string(replay.StatusInvariantViolated)+"$2")
+}
+
 // The card is laid out once as a list of shapes; renderDiffCard writes them
 // as SVG and renderDiffCardPNG rasterises the same list, so the two formats
 // cannot drift apart.
@@ -152,7 +216,7 @@ func cardLayout(d *DiffJSON) (cardStory, []cardShape) {
 
 	// Header: the wordmark on the left, the raw verdict on the right.
 	out = append(out, cardShape{kind: shapeLogo, x: cardPad, y: 56, w: 176, h: 44, fill: cardText})
-	verdict := clip(d.Verdict, 32)
+	verdict := clip(shortVerdict(d.Verdict), 32)
 	pillW := float64(int(float64(len([]rune(verdict)))*13.2) + 40)
 	out = append(out, cardShape{kind: shapeRect, x: cardW - cardPad - pillW, y: 58, w: pillW, h: 40, r: 20,
 		fill: "#000", fillOp: 0.7, stroke: s.tone, strokeW: 1.5})
@@ -164,19 +228,30 @@ func cardLayout(d *DiffJSON) (cardStory, []cardShape) {
 	head.bold, head.spacing = true, -2.5
 	out = append(out, head, text(cardPad, 248, 27, cardText, clip(s.sub, 64)))
 
+	// The broken invariant, if any, in red whatever the verdict; the numbers
+	// move down to make room.
+	shift, footY := 0, 514.0
+	if build, broken := cardInvariant(d); broken != "" {
+		shift, footY = 32, 534
+		line := text(cardPad, 288, 22, cardDim, build+": ")
+		line.spans = append(line.spans, cardSpan{broken, cardRed})
+		line.mono = true
+		out = append(out, line)
+	}
+
 	if s.all > 0 {
-		stat := cardShape{kind: shapeText, x: cardPad, y: 360, size: 100, bold: true, spacing: -3,
+		stat := cardShape{kind: shapeText, x: cardPad, y: float64(360 + shift), size: 100, bold: true, spacing: -3,
 			spans: []cardSpan{{fmt.Sprint(s.pass), s.tone}, {fmt.Sprintf(" / %d", s.all), cardDim}}}
-		out = append(out, stat, text(cardPad, 400, 24, cardMuted, s.statLabel))
-		out = append(out, cardMeter(s.pass, s.all, 428)...)
+		out = append(out, stat, text(cardPad, float64(400+shift), 24, cardMuted, s.statLabel))
+		out = append(out, cardMeter(s.pass, s.all, 428+shift)...)
 	} else {
 		// No variants to count: show what each build did on the recorded journal.
 		for i, row := range [][2]string{{"old build", d.Old}, {"new build", d.New}} {
 			if row[1] == "" {
 				continue
 			}
-			y := float64(340 + i*52)
-			label, val := text(cardPad, y, 30, cardDim, row[0]), text(cardPad+220, y, 30, cardText, clip(row[1], 28))
+			y := float64(340 + shift + i*52)
+			label, val := text(cardPad, y, 30, cardDim, row[0]), text(cardPad+220, y, 30, cardText, clip(shortVerdict(row[1]), 28))
 			label.mono, val.mono = true, true
 			out = append(out, label, val)
 		}
@@ -193,7 +268,7 @@ func cardLayout(d *DiffJSON) (cardStory, []cardShape) {
 	if d.WallMS > 0 {
 		foot = append(foot, fmt.Sprintf("%.1f ms", d.WallMS))
 	}
-	footer := text(cardPad, 514, 20, cardDim, strings.Join(foot, "  ·  "))
+	footer := text(cardPad, footY, 20, cardDim, strings.Join(foot, "  ·  "))
 	footer.mono = true
 	out = append(out, footer, text(cardPad, 584, 26, cardMuted, "Replay the crash. Prove the fix."))
 	const siteW = 264
@@ -360,6 +435,10 @@ func mergeDiffs(m *DiffMultiJSON) *DiffJSON {
 		if !ok && !failed {
 			failed = true
 			out.Verdict, out.Status, out.Detail = d.Verdict, d.Status, d.Detail
+			out.Old, out.New = d.Old, d.New
+			out.Variants.Checks = d.Variants.Checks
+		} else if !failed {
+			out.Variants.Checks = append(out.Variants.Checks, d.Variants.Checks...)
 		}
 	}
 	if !m.Passed && !failed {

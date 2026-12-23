@@ -119,6 +119,106 @@ func TestCardEscapesDetail(t *testing.T) {
 	}
 }
 
+func withChecks(r map[string]any, checks ...map[string]any) map[string]any {
+	r["variants"].(map[string]any)["checks"] = checks
+	return r
+}
+
+func variantCheck(old, new string, passed bool) map[string]any {
+	return map[string]any{"id": 1, "mutation": "amount=secret-42", "reproduces": true,
+		"old": old, "new": new, "passed": passed, "detail": "account secret-42 went negative"}
+}
+
+func TestCardNamesInvariant(t *testing.T) {
+	const (
+		newBuild = `new build: <tspan fill="#e5484d">`
+		oldBuild = `old build: <tspan fill="#e5484d">`
+	)
+	long := strings.Repeat("x", 60)
+	narrow := func(names ...string) map[string]any {
+		r := diffReport("variant_failed", "variant_failed(4)@32", 47, 47-len(names))
+		var checks []map[string]any
+		for _, n := range names {
+			checks = append(checks, variantCheck("still_failing@32", "invariant_violated("+n+")@32", false))
+		}
+		return withChecks(r, checks...)
+	}
+	broken := diffReport("invariant_violated", "invariant_violated(commit_not_past_unacked)@12", 0, 0)
+	broken["new"] = "invariant_violated(commit_not_past_unacked)@12"
+	fixed := withChecks(diffReport("fixed", "fixed", 1, 1), variantCheck("invariant_violated(has_holder)@13", "fixed", true))
+	fixed["old"] = "invariant_violated(has_holder)@13"
+	unverified := withChecks(diffReport("unverified", "unverified", 1, 1), variantCheck("invariant_violated(monotonic)@3", "fixed", true))
+	unverified["old"] = "fixed"
+	// The verdict's own invariant leads even when variants broke another more often.
+	led := withChecks(diffReport("invariant_violated", "invariant_violated(lead)@4", 9, 7),
+		variantCheck("ok", "invariant_violated(other)@4", false), variantCheck("ok", "invariant_violated(other)@5", false))
+
+	okFixture := diffReport("fixed", "fixed", 20, 20)
+	okFixture["passed"], okFixture["old"] = true, "invariant_violated(unrelated)@1"
+	badFixture := narrow("no_double_credit")
+	badFixture["passed"] = false
+
+	cases := map[string]struct {
+		report map[string]any
+		want   string // "" means no invariant line
+	}{
+		"narrow":        {narrow("no_double_credit"), newBuild + "invariant_violated(no_double_credit)<"},
+		"most frequent": {narrow("a", "b", "b", "c"), newBuild + "invariant_violated(b) +2 more<"},
+		"long name":     {narrow(long), newBuild + "invariant_violated(" + long[:39] + "…)<"},
+		"broken":        {broken, newBuild + "invariant_violated(commit_not_past_unacked)<"},
+		"verdict leads": {led, newBuild + "invariant_violated(lead) +1 more<"},
+		"fixed":         {fixed, oldBuild + "invariant_violated(has_holder)<"},
+		"unverified":    {unverified, oldBuild + "invariant_violated(monotonic)<"},
+		"panic":         {withChecks(diffReport("variant_failed", "variant_failed(4)@32", 47, 46), variantCheck("still_failing@32", "still_failing@32", false)), ""},
+		"multi fixture": {map[string]any{"passed": false, "fixtures": []any{okFixture, badFixture}}, newBuild + "invariant_violated(no_double_credit)<"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			svg := renderCard(t, c.report)
+			if c.want == "" {
+				if strings.Contains(svg, "invariant_violated") || !strings.Contains(svg, `y="360"`) {
+					t.Fatalf("a panic card should have no invariant line and the usual layout:\n%s", svg)
+				}
+			} else if !strings.Contains(svg, c.want) {
+				t.Errorf("missing %q:\n%s", c.want, svg)
+			}
+			if strings.Contains(svg, "secret-42") {
+				t.Error("card leaks a variant's mutation or detail")
+			}
+		})
+	}
+
+	// The pill and the build rows leave the name to its own line.
+	if svg := renderCard(t, broken); strings.Count(svg, ">invariant_violated@12<") != 2 {
+		t.Errorf("want the short verdict in the pill and the new build row:\n%s", svg)
+	}
+
+	// The PNG draws the line too: red text pixels where it sits.
+	raw, err := json.Marshal(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCardPNG})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lit := 0
+	for y := 272; y < 296; y++ {
+		for x := 72; x < 400; x++ {
+			if r, _, _, _ := img.At(x, y).RGBA(); r>>8 > 180 {
+				lit++
+			}
+		}
+	}
+	if lit < 300 {
+		t.Errorf("PNG has %d lit pixels on the invariant line, want text", lit)
+	}
+}
+
 func TestCardManyVariantsUsesBar(t *testing.T) {
 	svg := renderCard(t, diffReport("variant_failed", "variant_failed(1)@3", 200, 150))
 	if strings.Count(svg, `rx="3"`) != 0 || !strings.Contains(svg, `height="18" rx="9" fill="#e5484d"`) {
