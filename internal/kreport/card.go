@@ -91,6 +91,10 @@ func diffStory(d *DiffJSON) cardStory {
 	case replay.StatusUnverified:
 		s.tone, s.headline = cardAmber, "Not proven yet"
 		s.sub = fmt.Sprintf("Passes, but only %d %s reproduce the crash (%d needed).", v.Reproducing, plural(v.Reproducing, "variant", "variants"), v.Required)
+		// The new build replays "ok", not "fixed", when no failure was recorded.
+		if v.Candidates == 0 && d.New == string(replay.StatusOK) {
+			s.sub = "The capsule recorded no failure, so no variants could be built."
+		}
 	case replay.StatusInvariantViolated:
 		s.headline = "Fix breaks an invariant"
 		if d.Detail != "" {
@@ -437,6 +441,8 @@ func mergeDiffs(m *DiffMultiJSON) *DiffJSON {
 			out.Verdict, out.Status, out.Detail = d.Verdict, d.Status, d.Detail
 			out.Old, out.New = d.Old, d.New
 			out.Variants.Checks = d.Variants.Checks
+			// Not summed: it explains this fixture's verdict (see diffStory).
+			out.Variants.Candidates = d.Variants.Candidates
 		} else if !failed {
 			out.Variants.Checks = append(out.Variants.Checks, d.Variants.Checks...)
 		}
