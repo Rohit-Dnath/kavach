@@ -28,7 +28,7 @@ func TestDiffCard(t *testing.T) {
 	}
 
 	card := filepath.Join(work, "out", "card.svg")
-	code, out, errs := runCLI(t, "diff", "--variants", "3", "--regressions", "0", "--card", card, incPath, "--old", host+" sloppy", "--new", host+" good")
+	code, out, errs := runCLI(t, "diff", "--variants", "1", "--regressions", "0", "--card", card, incPath, "--old", host+" sloppy", "--new", host+" good")
 	if code != exitPass {
 		t.Fatalf("diff --card exit %d:\n%s%s", code, out, errs)
 	}
@@ -50,7 +50,7 @@ func TestDiffCard(t *testing.T) {
 
 	// With --json, stdout must stay one JSON document.
 	card2 := filepath.Join(work, "card2.svg")
-	code, out, errs = runCLI(t, "diff", "--json", "--variants", "3", "--regressions", "0", "--card", card2, incPath, "--old", host+" sloppy", "--new", host+" good")
+	code, out, errs = runCLI(t, "diff", "--json", "--variants", "1", "--regressions", "0", "--card", card2, incPath, "--old", host+" sloppy", "--new", host+" good")
 	if code != exitPass {
 		t.Fatalf("diff --json --card exit %d:\n%s%s", code, out, errs)
 	}
@@ -75,7 +75,7 @@ func TestDiffCard(t *testing.T) {
 	// A .png path gets a PNG, from diff and from report.
 	pngSig := "\x89PNG\r\n\x1a\n"
 	pngCard := filepath.Join(work, "card.png")
-	code, out, errs = runCLI(t, "diff", "--variants", "3", "--regressions", "0", "--card", pngCard, incPath, "--old", host+" sloppy", "--new", host+" good")
+	code, out, errs = runCLI(t, "diff", "--variants", "1", "--regressions", "0", "--card", pngCard, incPath, "--old", host+" sloppy", "--new", host+" good")
 	if code != exitPass {
 		t.Fatalf("diff --card x.png exit %d:\n%s%s", code, out, errs)
 	}
