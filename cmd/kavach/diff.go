@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kavachlabs/kavach/internal/kreport"
 	"github.com/kavachlabs/kavach/journal"
 	"github.com/kavachlabs/kavach/replay"
 	kavach "github.com/kavachlabs/kavach/sdk/go"
@@ -45,6 +47,7 @@ func cmdDiff(u ui, args []string, stdout, stderr io.Writer) int {
 	repeat := fs.Int("repeat", 1, "replay the recorded fixture N times per build to detect non-deterministic intra-step effect ordering")
 	keep := fs.String("keep", "", "directory to save failing variants in (default: a new temporary directory)")
 	asJSON := fs.Bool("json", false, "print the verification as JSON")
+	cardPath := fs.String("card", "", "also save the verdict as a shareable card to FILE (PNG if FILE ends in .png, else SVG)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return exitUsage
@@ -78,7 +81,7 @@ func cmdDiff(u ui, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(pos) > 1 {
-		return cmdDiffMulti(u, pos, *oldBin, *newBin, *invariantsPath, *minVariants, *regressions, excludeKinds, extra, *keep, *asJSON, stdout, stderr)
+		return cmdDiffMulti(u, pos, *oldBin, *newBin, *invariantsPath, *minVariants, *regressions, excludeKinds, extra, *keep, *asJSON, *cardPath, stdout, stderr)
 	}
 
 	path := pos[0]
@@ -96,10 +99,36 @@ func cmdDiff(u ui, args []string, stdout, stderr io.Writer) int {
 	} else {
 		printDiffOutcome(u, stdout, path, *oldBin, *newBin, *regressions, o)
 	}
+	if *cardPath != "" {
+		if code := saveDiffCard(u, *cardPath, o.report(), !*asJSON, stdout, stderr); code != exitPass {
+			return code
+		}
+	}
 	return exitPassOrFail(o.v.Passed())
 }
 
-func cmdDiffMulti(u ui, paths []string, oldBin, newBin, invariantsFlag string, minVariants, regressions int, excludeKinds []string, extra diffRunOptions, keep string, asJSON bool, stdout, stderr io.Writer) int {
+// saveDiffCard renders a diff report as a verdict card (PNG for a .png path,
+// SVG otherwise) and writes it to path. It mentions the card on stdout only
+// in human-readable mode, so --json output stays a single JSON document.
+func saveDiffCard(u ui, path string, report any, announce bool, stdout, stderr io.Writer) int {
+	raw, err := json.Marshal(report)
+	if err == nil {
+		var card string
+		if card, err = kreport.Render(raw, kreport.RenderOptions{Format: kreport.CardFormatFor(path), Kind: kreport.KindDiff}); err == nil {
+			err = writeFileEnsuringDir(path, []byte(card), 0o644)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "kavach diff: card: %v\n", err)
+		return exitError
+	}
+	if announce {
+		fmt.Fprintf(stdout, "%s%s\n", u.label("card", 10), path)
+	}
+	return exitPass
+}
+
+func cmdDiffMulti(u ui, paths []string, oldBin, newBin, invariantsFlag string, minVariants, regressions int, excludeKinds []string, extra diffRunOptions, keep string, asJSON bool, cardPath string, stdout, stderr io.Writer) int {
 	var reports []map[string]any
 	allPassed := true
 	for i, path := range paths {
@@ -112,11 +141,12 @@ func cmdDiffMulti(u ui, paths []string, oldBin, newBin, invariantsFlag string, m
 		if !o.v.Passed() {
 			allPassed = false
 		}
-		if asJSON {
+		if asJSON || cardPath != "" {
 			r := o.report()
 			r["passed"] = o.v.Passed()
 			reports = append(reports, r)
-		} else {
+		}
+		if !asJSON {
 			if i > 0 {
 				fmt.Fprintln(stdout)
 			}
@@ -126,6 +156,11 @@ func cmdDiffMulti(u ui, paths []string, oldBin, newBin, invariantsFlag string, m
 	if asJSON {
 		if writeJSON(stdout, stderr, map[string]any{"passed": allPassed, "fixtures": reports}) != exitPass {
 			return exitError
+		}
+	}
+	if cardPath != "" {
+		if code := saveDiffCard(u, cardPath, map[string]any{"passed": allPassed, "fixtures": reports}, !asJSON, stdout, stderr); code != exitPass {
+			return code
 		}
 	}
 	return exitPassOrFail(allPassed)

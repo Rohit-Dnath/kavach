@@ -1,0 +1,299 @@
+package kreport_test
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"image/color"
+	"image/png"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/kavachlabs/kavach/internal/kreport"
+)
+
+func renderCard(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg, err := kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		if _, err := dec.Token(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("card is not well-formed XML: %v\n%s", err, svg)
+		}
+	}
+	return svg
+}
+
+func diffReport(status, verdict string, reproducing, passing int) map[string]any {
+	return map[string]any{
+		"fixture": "/home/dev/private/incidents/null-amount.kavach",
+		"verdict": verdict, "status": status,
+		"old": "still_failing@32", "new": "ok",
+		"old_bin": "/home/dev/bin/ledger --token=s3cret", "new_bin": "/home/dev/bin/ledger-fix",
+		"variants":    map[string]any{"required": 10, "candidates": reproducing + 3, "reproducing": reproducing, "passing": passing, "checks": []any{}},
+		"regressions": map[string]any{"neighbours": 2, "candidates": 12, "counted": 12, "passing": 12, "checks": []any{}},
+		"wall_ms":     5.9,
+	}
+}
+
+func TestCardNarrowFixRejected(t *testing.T) {
+	svg := renderCard(t, diffReport("variant_failed", "variant_failed(4)@32", 47, 39))
+	for _, want := range []string{
+		"Narrow fix rejected",
+		"Passes the recorded crash, but 8 of 47 variants still fail.",
+		">39<", " / 47<",
+		"variant_failed(4)@32",
+		"null-amount.kavach",
+		"12/12 earlier inputs unchanged",
+		"5.9 ms",
+	} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("card missing %q:\n%s", want, svg)
+		}
+	}
+	// The card gets posted publicly: no host commands, paths or flags.
+	for _, leak := range []string{"/home/dev", "s3cret", "ledger-fix"} {
+		if strings.Contains(svg, leak) {
+			t.Errorf("card leaks %q", leak)
+		}
+	}
+	if got := strings.Count(svg, `rx="3" fill="#1baf7a"`); got != 39 {
+		t.Errorf("passing cells = %d, want 39", got)
+	}
+	if got := strings.Count(svg, `rx="3" fill="#e5484d"`); got != 8 {
+		t.Errorf("failing cells = %d, want 8", got)
+	}
+	// The contour rings take the verdict's colour.
+	if got := strings.Count(svg, `fill="none" stroke="#e5484d"`); got != 18 {
+		t.Errorf("red contour rings = %d, want 18", got)
+	}
+	if fixed := renderCard(t, diffReport("fixed", "fixed", 5, 5)); strings.Count(fixed, `fill="none" stroke="#1baf7a"`) != 18 {
+		t.Error("fixed card should draw green contour rings")
+	}
+}
+
+func TestCardHeadlines(t *testing.T) {
+	cases := []struct {
+		status, verdict string
+		reproducing     int
+		passing         int
+		want            []string
+	}{
+		{"fixed", "fixed", 47, 47, []string{"Fix verified", "every variant", ">47<"}},
+		{"fixed", "fixed", 0, 0, []string{"Fix verified", "No variants were checked."}},
+		{"still_failing", "still_failing@32", 0, 0, []string{"Fix rejected", "still fails on the new build"}},
+		{"unverified", "unverified", 3, 3, []string{"Not proven yet", "only 3 variants reproduce the crash (10 needed)."}},
+		{"regressed", "regressed(2)@9", 47, 47, []string{"Fix breaks earlier traffic", "earlier inputs unchanged by the fix"}},
+	}
+	for _, c := range cases {
+		t.Run(c.verdict, func(t *testing.T) {
+			svg := renderCard(t, diffReport(c.status, c.verdict, c.reproducing, c.passing))
+			for _, want := range c.want {
+				if !strings.Contains(svg, want) {
+					t.Errorf("missing %q:\n%s", want, svg)
+				}
+			}
+			if c.reproducing == 0 && strings.Contains(svg, "variants of the incident pass") {
+				t.Error("drew a variant stat with no variants")
+			}
+		})
+	}
+}
+
+func TestCardEscapesDetail(t *testing.T) {
+	r := diffReport("invariant_violated", "invariant_violated@4", 10, 10)
+	r["detail"] = `balance <0> & "rising"`
+	svg := renderCard(t, r)
+	if !strings.Contains(svg, "balance &lt;0&gt; &amp; &quot;rising&quot;") {
+		t.Fatalf("detail not escaped:\n%s", svg)
+	}
+}
+
+func withChecks(r map[string]any, checks ...map[string]any) map[string]any {
+	r["variants"].(map[string]any)["checks"] = checks
+	return r
+}
+
+func variantCheck(old, new string, passed bool) map[string]any {
+	return map[string]any{"id": 1, "mutation": "amount=secret-42", "reproduces": true,
+		"old": old, "new": new, "passed": passed, "detail": "account secret-42 went negative"}
+}
+
+func TestCardNamesInvariant(t *testing.T) {
+	const (
+		newBuild = `new build: <tspan fill="#e5484d">`
+		oldBuild = `old build: <tspan fill="#e5484d">`
+	)
+	long := strings.Repeat("x", 60)
+	narrow := func(names ...string) map[string]any {
+		r := diffReport("variant_failed", "variant_failed(4)@32", 47, 47-len(names))
+		var checks []map[string]any
+		for _, n := range names {
+			checks = append(checks, variantCheck("still_failing@32", "invariant_violated("+n+")@32", false))
+		}
+		return withChecks(r, checks...)
+	}
+	broken := diffReport("invariant_violated", "invariant_violated(commit_not_past_unacked)@12", 0, 0)
+	broken["new"] = "invariant_violated(commit_not_past_unacked)@12"
+	fixed := withChecks(diffReport("fixed", "fixed", 1, 1), variantCheck("invariant_violated(has_holder)@13", "fixed", true))
+	fixed["old"] = "invariant_violated(has_holder)@13"
+	unverified := withChecks(diffReport("unverified", "unverified", 1, 1), variantCheck("invariant_violated(monotonic)@3", "fixed", true))
+	unverified["old"] = "fixed"
+	// The verdict's own invariant leads even when variants broke another more often.
+	led := withChecks(diffReport("invariant_violated", "invariant_violated(lead)@4", 9, 7),
+		variantCheck("ok", "invariant_violated(other)@4", false), variantCheck("ok", "invariant_violated(other)@5", false))
+
+	okFixture := diffReport("fixed", "fixed", 20, 20)
+	okFixture["passed"], okFixture["old"] = true, "invariant_violated(unrelated)@1"
+	badFixture := narrow("no_double_credit")
+	badFixture["passed"] = false
+
+	cases := map[string]struct {
+		report map[string]any
+		want   string // "" means no invariant line
+	}{
+		"narrow":        {narrow("no_double_credit"), newBuild + "invariant_violated(no_double_credit)<"},
+		"most frequent": {narrow("a", "b", "b", "c"), newBuild + "invariant_violated(b) +2 more<"},
+		"long name":     {narrow(long), newBuild + "invariant_violated(" + long[:39] + "…)<"},
+		"broken":        {broken, newBuild + "invariant_violated(commit_not_past_unacked)<"},
+		"verdict leads": {led, newBuild + "invariant_violated(lead) +1 more<"},
+		"fixed":         {fixed, oldBuild + "invariant_violated(has_holder)<"},
+		"unverified":    {unverified, oldBuild + "invariant_violated(monotonic)<"},
+		"panic":         {withChecks(diffReport("variant_failed", "variant_failed(4)@32", 47, 46), variantCheck("still_failing@32", "still_failing@32", false)), ""},
+		"multi fixture": {map[string]any{"passed": false, "fixtures": []any{okFixture, badFixture}}, newBuild + "invariant_violated(no_double_credit)<"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			svg := renderCard(t, c.report)
+			if c.want == "" {
+				if strings.Contains(svg, "invariant_violated") || !strings.Contains(svg, `y="360"`) {
+					t.Fatalf("a panic card should have no invariant line and the usual layout:\n%s", svg)
+				}
+			} else if !strings.Contains(svg, c.want) {
+				t.Errorf("missing %q:\n%s", c.want, svg)
+			}
+			if strings.Contains(svg, "secret-42") {
+				t.Error("card leaks a variant's mutation or detail")
+			}
+		})
+	}
+
+	// The pill and the build rows leave the name to its own line.
+	if svg := renderCard(t, broken); strings.Count(svg, ">invariant_violated@12<") != 2 {
+		t.Errorf("want the short verdict in the pill and the new build row:\n%s", svg)
+	}
+
+	// The PNG draws the line too: red text pixels where it sits.
+	raw, err := json.Marshal(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCardPNG})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lit := 0
+	for y := 272; y < 296; y++ {
+		for x := 72; x < 400; x++ {
+			if r, _, _, _ := img.At(x, y).RGBA(); r>>8 > 180 {
+				lit++
+			}
+		}
+	}
+	if lit < 300 {
+		t.Errorf("PNG has %d lit pixels on the invariant line, want text", lit)
+	}
+}
+
+func TestCardManyVariantsUsesBar(t *testing.T) {
+	svg := renderCard(t, diffReport("variant_failed", "variant_failed(1)@3", 200, 150))
+	if strings.Count(svg, `rx="3"`) != 0 || !strings.Contains(svg, `height="18" rx="9" fill="#e5484d"`) {
+		t.Fatalf("want a split bar for 200 variants:\n%s", svg)
+	}
+}
+
+func TestCardMultiFixture(t *testing.T) {
+	ok := diffReport("fixed", "fixed", 20, 20)
+	ok["passed"] = true
+	bad := diffReport("variant_failed", "variant_failed(2)@5", 30, 25)
+	bad["passed"] = false
+	svg := renderCard(t, map[string]any{"passed": false, "fixtures": []any{ok, bad}})
+	for _, want := range []string{"Narrow fix rejected", "5 of 50 variants still fail", "2 fixtures"} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("missing %q:\n%s", want, svg)
+		}
+	}
+}
+
+func TestCardPNG(t *testing.T) {
+	raw, err := json.Marshal(diffReport("variant_failed", "variant_failed(4)@32", 47, 39))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := kreport.Render(raw, kreport.RenderOptions{Format: kreport.FormatCardPNG})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(strings.NewReader(out))
+	if err != nil {
+		t.Fatalf("not a PNG: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1200 || b.Dy() != 630 {
+		t.Fatalf("size = %v, want 1200x630", b)
+	}
+	// Same layout as the SVG: 18px cells from x=72, y=428, 5px apart, 30 a row.
+	near := func(x, y int, want color.RGBA) {
+		t.Helper()
+		r, g, b, _ := img.At(x, y).RGBA()
+		got := color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
+		d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
+		if d(got.R, want.R)+d(got.G, want.G)+d(got.B, want.B) > 24 {
+			t.Errorf("pixel (%d,%d) = %v, want about %v", x, y, got, want)
+		}
+	}
+	green, red, brand := color.RGBA{0x1b, 0xaf, 0x7a, 255}, color.RGBA{0xe5, 0x48, 0x4d, 255}, color.RGBA{0xff, 0x4f, 0x00, 255}
+	near(81, 437, green)          // first cell passes
+	near(288, 437, green)         // tenth cell, first row
+	near(288, 460, red)           // 40th cell fails (39 pass)
+	near(1200-72-250, 576, brand) // site pill
+	near(10, 10, color.RGBA{0, 0, 0, 255})
+
+	again, _ := kreport.Render(raw, kreport.RenderOptions{Format: "png"})
+	if again != out {
+		t.Error("PNG output is not deterministic")
+	}
+}
+
+func TestCardFormatFor(t *testing.T) {
+	for name, want := range map[string]string{
+		"card.png": kreport.FormatCardPNG, `out\CARD.PNG`: kreport.FormatCardPNG,
+		"card.svg": kreport.FormatCard, "card": kreport.FormatCard, "png/card.svg": kreport.FormatCard,
+	} {
+		if got := kreport.CardFormatFor(name); got != want {
+			t.Errorf("CardFormatFor(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestCardRejectsNonDiffReports(t *testing.T) {
+	raw := []byte(`{"schedules_run": 3, "passed": true}`)
+	for _, f := range []string{"card", "png"} {
+		if _, err := kreport.Render(raw, kreport.RenderOptions{Format: f}); err == nil || !strings.Contains(err.Error(), "diff reports only") {
+			t.Fatalf("%s: err = %v, want diff-only error", f, err)
+		}
+	}
+}
