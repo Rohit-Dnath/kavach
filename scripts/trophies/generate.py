@@ -411,16 +411,22 @@ def render_trophies_md(projects: list[ProjectRecord], site_url: str) -> str:
     total_bugs = sum(len(p.bugs) for p in projects)
     total_projects = len(projects)
 
+    upstream = Path(__file__).with_name("upstream.md").read_text(encoding="utf-8").strip()
     lines: list[str] = [
-        "# Trophies — Found with Kavach",
+        "# Findings and upstream outcomes",
         "",
         (
-            f"{total_bugs} bugs in {total_projects} open-source backends, each reproduced from a "
-            "`.kavach` capsule and fix-verified locally with `kavach diff` (`verdict: fixed`). "
-            "Not yet reported upstream; maintainers have not confirmed them."
+            f"These {total_bugs} cases across {total_projects} open-source backends describe local experiments "
+            "on the commits listed below. A `fixed` verdict applies to the local candidate and the tested inputs. "
+            "The impact descriptions are hypotheses from those experiments unless supported by upstream evidence. "
+            "A project appearing here does not imply endorsement or adoption."
         ),
         "",
-        f"![Found with Kavach — {total_bugs} bugs in {total_projects} open-source backends](assets/trophies.svg)",
+        upstream,
+        "",
+        f"![{total_bugs} replay findings across {total_projects} open-source backends](assets/trophies.svg)",
+        "",
+        "## Local experiments",
         "",
     ]
 
@@ -490,8 +496,8 @@ def render_trophies_svg(projects: list[ProjectRecord], site_url: str, with_ages:
     count_x = 744.0
 
     svg_title = (
-        f"Found with Kavach: {total_bugs} bugs in {total_projects} open-source backends "
-        "(fix-verified locally with kavach diff; not yet reported upstream)"
+        f"Found with Kavach: {total_bugs} findings in {total_projects} open-source backends "
+        "(local replay results)"
     )
 
     parts: list[str] = [
@@ -549,11 +555,11 @@ def render_trophies_svg(projects: list[ProjectRecord], site_url: str, with_ages:
         f'<rect class="background" width="{width}" height="{height}"/>',
         (
             f'<text x="380" y="28" class="title middle">Found with Kavach — '
-            f"{total_bugs} bugs in {total_projects} open-source backends</text>"
+            f"{total_bugs} findings in {total_projects} open-source backends</text>"
         ),
         (
             '<text x="380" y="46" class="subtitle middle">'
-            "Fix-verified locally with kavach diff (verdict: fixed) · not yet reported upstream</text>"
+            "Local replay results from kavach diff</text>"
         ),
     ]
 
@@ -679,12 +685,12 @@ def render_trophies_svg(projects: list[ProjectRecord], site_url: str, with_ages:
     if with_ages:
         footnote_lines = (
             "Bug age = oldest line in code_ref (git blame at head_sha) to head_sha commit date.",
-            "Not yet reported upstream; maintainers have not confirmed them.",
+            "See TROPHIES.md for upstream responses and merged changes.",
         )
     else:
         footnote_lines = (
             "Project lifetime and git-blame ages unavailable (clone/blame skipped or timed out).",
-            "Not yet reported upstream; maintainers have not confirmed them.",
+            "See TROPHIES.md for upstream responses and merged changes.",
         )
     parts.append(
         f'<text x="380" y="{grid_bottom + 54}" class="footnote middle">{html.escape(footnote_lines[0])}</text>'

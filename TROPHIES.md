@@ -1,8 +1,19 @@
-# Trophies — Found with Kavach
+# Findings and upstream outcomes
 
-21 bugs in 7 open-source backends, each reproduced from a `.kavach` capsule and fix-verified locally with `kavach diff` (`verdict: fixed`). Not yet reported upstream; maintainers have not confirmed them.
+These 21 cases across 7 open-source backends describe local experiments on the commits listed below. A `fixed` verdict applies to the local candidate and the tested inputs. The impact descriptions are hypotheses from those experiments unless supported by upstream evidence. A project appearing here does not imply endorsement or adoption.
 
-![Found with Kavach — 21 bugs in 7 open-source backends](assets/trophies.svg)
+## What changed after upstream review
+
+| Case | Evidence | Outcome |
+| --- | --- | --- |
+| Lago timestamp precision (L3) | [Report #888](https://github.com/getlago/lago/issues/888) · [PR #889](https://github.com/getlago/lago/pull/889) | **Merged** on December 1, 2026 with a regression test. |
+| Lago Kafka ordering (L1) | [Maintainer response on #890](https://github.com/getlago/lago/issues/890#issuecomment-7305933136) | **Closed with clarification.** The maintainer confirmed the ordering and explained that downstream consumers deduplicate messages. We retract our double-billing claim. The investigation also exposed a separate risk of committing past a failed record. |
+| Lago retry handling | [PR #893](https://github.com/getlago/lago/pull/893) · [PR #894](https://github.com/getlago/lago/pull/894) | **Merged by Lago.** Their solution preserves the required ordering and retries pending work. These changes differ from the original local candidate. |
+| Lago prefix commit | [Report #910](https://github.com/getlago/lago/issues/910) · [PR #912](https://github.com/getlago/lago/pull/912) | **Proposed** as of December 23, 2026. This follow-up is separate from the 21 cases below. |
+
+![21 replay findings across 7 open-source backends](assets/trophies.svg)
+
+## Local experiments
 
 ## [juspay/hyperswitch](https://github.com/juspay/hyperswitch) — Juspay Hyperswitch
 
@@ -30,9 +41,9 @@
 
 | ID | Bug | Class | Impact | Code Ref | Variants Passed |
 | --- | --- | --- | --- | --- | --- |
-| `L1` | Non-Atomic Kafka Emit Before Retryable Redis Check | `retry/duplicate` | Transient Redis error during Kafka retry bills customer usage twice (total_in_advance = 2). | [`events-processor/processors/events_processor/processor.go:53-78`](https://github.com/getlago/lago/blob/1a30b73b951cc14e329605b1329207ffbb93fc8c/events-processor/processors/events_processor/processor.go#L53-L78) | 64/64 variants, 10/10 regressions (`fixed`) |
+| `L1` | Non-Atomic Kafka Emit Before Retryable Redis Check | `retry/duplicate` | A retry can produce a duplicate message. Lago explained in #890 that downstream consumers deduplicate it. | [`events-processor/processors/events_processor/processor.go:53-78`](https://github.com/getlago/lago/blob/1a30b73b951cc14e329605b1329207ffbb93fc8c/events-processor/processors/events_processor/processor.go#L53-L78) | 64/64 variants, 10/10 regressions (`fixed`) |
 | `L2` | BadgerDB Cache vs SQL date_trunc Boundary Mismatch | `numeric precision` | Raw microsecond comparisons silently drop active grace-period subscriptions. | [`events-processor/cache/subscriptions.go:60-65`](https://github.com/getlago/lago/blob/1a30b73b951cc14e329605b1329207ffbb93fc8c/events-processor/cache/subscriptions.go#L60-L65) | 64/64 variants, 10/10 regressions (`fixed`) |
-| `L3` | IEEE-754 Unix Float Timestamp 1ms Subtraction Drift | `numeric precision` | Loses 1ms on 496/1,000 sub-second timestamps, dropping boundary billing events. | [`events-processor/utils/time.go:42-48`](https://github.com/getlago/lago/blob/1a30b73b951cc14e329605b1329207ffbb93fc8c/events-processor/utils/time.go#L42-L48) | 64/64 variants, 10/10 regressions (`fixed`) |
+| `L3` | IEEE-754 Unix Float Timestamp 1ms Subtraction Drift | `numeric precision` | The local test lost 1 ms on 496 of 1,000 timestamps. Lago merged the fix in #889. | [`events-processor/utils/time.go:42-48`](https://github.com/getlago/lago/blob/1a30b73b951cc14e329605b1329207ffbb93fc8c/events-processor/utils/time.go#L42-L48) | 64/64 variants, 10/10 regressions (`fixed`) |
 
 ## [hatchet-dev/hatchet](https://github.com/hatchet-dev/hatchet) — Hatchet Durable Workflows
 

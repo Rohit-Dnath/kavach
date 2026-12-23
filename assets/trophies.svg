@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 432" width="760" height="432" role="img">
-<title>Found with Kavach: 21 bugs in 7 open-source backends (fix-verified locally with kavach diff; not yet reported upstream)</title>
+<title>Found with Kavach: 21 findings in 7 open-source backends (local replay results)</title>
 <style>
 svg { --paper: #f6f7f9; --panel: #ffffff; --ink: #15171c; --graphite: #5a606b; --muted: #636974; --rule: #e2e5ea; --rule-strong: #c6ccd5; --well: #eef0f3; --fam-0: #2a78d6; --fam-1: #1baf7a; --fam-2: #eda100; --fam-3: #e87ba4; font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13px; }
 @media (prefers-color-scheme: dark) { svg { --paper: #1b1e24; --panel: #131519; --ink: #e6e8ec; --graphite: #b4bac3; --muted: #9aa1ab; --rule: #2a2e35; --rule-strong: #3d434c; --well: #23262c; --fam-0: #3987e5; --fam-1: #199e70; --fam-2: #c98500; --fam-3: #d55181; } }
@@ -26,8 +26,8 @@ a:hover .dot { fill-opacity: 1; stroke-width: 2.2; }
 </style>
 <g id="still"><g id="light-still"><g id="dark-still"><g id="light"><g id="dark">
 <rect class="background" width="760" height="432"/>
-<text x="380" y="28" class="title middle">Found with Kavach — 21 bugs in 7 open-source backends</text>
-<text x="380" y="46" class="subtitle middle">Fix-verified locally with kavach diff (verdict: fixed) · not yet reported upstream</text>
+<text x="380" y="28" class="title middle">Found with Kavach — 21 findings in 7 open-source backends</text>
+<text x="380" y="46" class="subtitle middle">Local replay results from kavach diff</text>
 <circle cx="82.0" cy="69" r="5" class="fam-0"/>
 <text x="92.0" y="73" class="label">retry / duplicate</text>
 <circle cx="232.0" cy="69" r="5" class="fam-1"/>
@@ -100,5 +100,5 @@ a:hover .dot { fill-opacity: 1; stroke-width: 2.2; }
 <a href="https://www.thekavachlabs.com/oss/formancehq/ledger" target="_blank" rel="noopener"><circle cx="249.0" cy="319.0" r="4.8" class="dot fam-2"><title>formancehq/ledger: F2 — CreateLedger Chart-of-Accounts Validation Bypass (validation bypass · 9 months) · 39/39 variants fixed locally</title></circle></a>
 <a href="https://www.thekavachlabs.com/oss/formancehq/ledger" target="_blank" rel="noopener"><circle cx="251.9" cy="329.0" r="4.8" class="dot fam-0"><title>formancehq/ledger: F1 — Skipped Duplicate Order Leaks Metadata Budget (retry/duplicate · 9 months) · 40/40 variants fixed locally</title></circle></a>
 <text x="380" y="402" class="footnote middle">Bug age = oldest line in code_ref (git blame at head_sha) to head_sha commit date.</text>
-<text x="380" y="418" class="footnote middle">Not yet reported upstream; maintainers have not confirmed them.</text>
+<text x="380" y="418" class="footnote middle">See TROPHIES.md for upstream responses and merged changes.</text>
 </g></g></g></g></g></svg>
