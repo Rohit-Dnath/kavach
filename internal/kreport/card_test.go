@@ -110,6 +110,50 @@ func TestCardHeadlines(t *testing.T) {
 	}
 }
 
+// A capsule that recorded no failure has no variants to build. The card must
+// say so, not that none of the variants reproduced the crash.
+func TestCardNoRecordedFailure(t *testing.T) {
+	const (
+		noFailure = "The capsule recorded no failure, so no variants could be built."
+		tooFew    = "reproduce the crash ("
+	)
+	unverified := func(newBuild string, candidates, reproducing int) map[string]any {
+		r := diffReport("unverified", "unverified", reproducing, reproducing)
+		r["new"], r["passed"] = newBuild, false
+		r["variants"].(map[string]any)["candidates"] = candidates
+		return r
+	}
+	withFixed := func(r map[string]any) map[string]any {
+		fixed := diffReport("fixed", "fixed", 20, 20)
+		fixed["passed"] = true
+		return map[string]any{"passed": false, "fixtures": []any{fixed, r}}
+	}
+
+	cases := map[string]struct {
+		report    map[string]any
+		want, not string
+	}{
+		"no recorded failure": {unverified("ok", 0, 0), noFailure, tooFew},
+		// A failure was recorded, but every kind of variant was excluded.
+		"recorded failure, no candidates": {unverified("fixed", 0, 0), tooFew, noFailure},
+		// Injected faults on a healthy capsule: variants exist, too few fail.
+		"healthy capsule with candidates": {unverified("ok", 30, 3), tooFew, noFailure},
+		"multi, no recorded failure":      {withFixed(unverified("ok", 0, 0)), noFailure, tooFew},
+		"multi, healthy with candidates":  {withFixed(unverified("ok", 30, 3)), tooFew, noFailure},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			svg := renderCard(t, c.report)
+			if !strings.Contains(svg, "Not proven yet") || !strings.Contains(svg, c.want) {
+				t.Errorf("missing %q:\n%s", c.want, svg)
+			}
+			if strings.Contains(svg, c.not) {
+				t.Errorf("card should not say %q:\n%s", c.not, svg)
+			}
+		})
+	}
+}
+
 func TestCardEscapesDetail(t *testing.T) {
 	r := diffReport("invariant_violated", "invariant_violated@4", 10, 10)
 	r["detail"] = `balance <0> & "rising"`
