@@ -290,6 +290,13 @@ func VerifyWith(j *journal.Journal, replayOld, replayNew ReplayFunc, opts Verify
 	}
 	if newRes.Status == StatusOK {
 		if !hasGatewayRecords(j) {
+			// The failure exists only on replay (an explore finding): with no
+			// recorded failure and no gateway faults there is nothing to vary.
+			if !oldRes.Passed() {
+				v.Status, v.Verdict = StatusUnverified, string(StatusUnverified)
+				v.Detail = fmt.Sprintf("the old build fails this journal (%s) but the journal recorded no failure, so no variants could be built; record the failure on the old build to verify the fix", oldRes)
+				return v, nil
+			}
 			v.Status, v.Verdict, v.Seq, v.Detail = newRes.Status, newRes.String(), newRes.Seq, newRes.Detail
 			return v, nil
 		}

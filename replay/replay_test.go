@@ -140,6 +140,25 @@ func recordCrash(t *testing.T) string {
 	return fixtureIn(t, r, opts.Dir)
 }
 
+// recordHealthyJournal records inputs that all succeed, so the journal holds
+// no failure.
+func recordHealthyJournal(t *testing.T, h kavach.Handler, inputs ...string) *journal.Journal {
+	t.Helper()
+	opts := testOptions(t)
+	r := newRecorder(t, h, opts)
+	if err := feed(t, r, inputs...); err != nil {
+		t.Fatalf("recording healthy inputs: %v", err)
+	}
+	if err := r.Flush(true); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.ReadFile(r.File())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
 func TestCrashIsReproducedThenFixed(t *testing.T) {
 	path := recordCrash(t)
 
